@@ -24,16 +24,20 @@ const BENCH={};async function withBench(s,sym){const bs=E.benchOf(sym);if(bs===s
   if(fs.existsSync(OUT)){rec=JSON.parse(fs.readFileSync(OUT,"utf8"));if(rec.cat!==catFp){console.log("catalog changed: "+rec.cat+" -> "+catFp+"; rows keep their own cat");}}
   rec.cat=catFp;rec.pool=E.CAT.length;
   const today=new Date().toISOString().slice(0,10);let added=0;
+  /* a coin's Provalgo call is the vote of its Profit strategies (2026-12-18). The voters are renewed each night, so the vote cannot be rebuilt later from pos: the newest day's row keeps it. v: 1 = IN, 0 = OUT. vn: how many strategies voted. A row with v hashes as sha256(previous h + '|' + date + sym + close + pos + '|v' + v). */
+  let LV={};try{const lr=await fetch((process.env.SITE_URL||"https://ledger-preview-gyj987.netlify.app")+"/data/leaders.json",{headers:{"user-agent":"Mozilla/5.0 (compatible; Prova/1.0)"}});if(lr.ok)LV=(await lr.json()).mk||{}}catch(e){console.log("no voters:",e.message)}
+  rec.noteV="v (coins, the newest day of each run): the coin's Provalgo call, the vote of its Profit strategies with the Provalgo rules, 1 = IN, 0 = OUT; vn = how many voted. A row with v hashes as sha256(previous h + '|' + date + sym + close + pos + '|v' + v).";
   for(const sym of MK){
     let s;try{s=await withBench(await series(sym),sym)}catch(e){console.log("skip",sym,e.message);continue}
     const n=s.d.length,prev=rec.rows.filter(r=>r.sym===sym).slice(-1)[0];
     // every closed day after the last recorded one (Yahoo sometimes fills a day late, so a run can add two)
     const p2=s.p.concat([s.p[n-1]]),d2=s.d.concat([s.d[n-1]]);if(s.p.v)p2.v=s.p.v.concat([s.p.v[n-1]]);if(s.p.bench)p2.bench=s.p.bench.concat([s.p.bench[n-1]]);
     const PZ=E.CAT.map(c=>E.ruled({kind:c.k,p:c.p,name:sym,sym:sym},p2,d2));/* the recorded call carries the Provalgo rules from their start day (engine.js RS.start); earlier days are the strategy's own call */
+    let VZ=null,VN=0;try{const x=LV[sym];if(x&&x.vs&&x.vs.length&&x.lv===E.LIST.v&&E.voted){VZ=E.voted({name:sym,sym:sym},x.vs,p2,d2);VN=x.vs.length}}catch(e){VZ=null}
     let ph=prev?prev.h:"",from=prev?s.d.indexOf(prev.d)+1:n-1;if(from<=0)from=n-1;
     for(let i=from;i<n;i++){
       let pos="";for(let k=0;k<PZ.length;k++){const v=PZ[k][i],o=PZ[k].own?PZ[k].own[i]:v;pos+=v>0?(o===0.5?"5":"1"):"0"/* a ruled call can be a part size; the record keeps IN or OUT */}
-      const row={d:s.d[i],sym:sym,c:s.p[i],cat:catFp,pos:pos,h:sha(ph+"|"+s.d[i]+sym+s.p[i]+pos)};ph=row.h;
+      const vt=(VZ&&i===n-1)?(VZ[i]>0?"1":"0"):"";const row={d:s.d[i],sym:sym,c:s.p[i],cat:catFp,pos:pos,h:sha(ph+"|"+s.d[i]+sym+s.p[i]+pos+(vt?"|v"+vt:""))};if(vt){row.v=vt;row.vn=VN}ph=row.h;
       rec.rows.push(row);added++;console.log("add",sym,s.d[i],s.p[i],"in:"+(pos.match(/1/g)||[]).length)}
     if(from>=n)console.log("have",sym,s.d[n-1]);
   }
